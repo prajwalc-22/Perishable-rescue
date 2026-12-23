@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perishable inventory rescue: visual demo</title>
+<style>
+  :root {
+    --bg: #eef3f6; --card: #ffffff; --ink: #10222c; --muted: #566b76; --line: #d4dee4; --road: #c3d0d8;
+    --hosp: #0b3c5d; --phc: #3f7c95; --pharm: #8fb3c9;
+    --trace: #e0147f; --amber: #e08a00; --red: #d62f2f; --green: #14915a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px clamp(14px, 3vw, 36px) 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
+  h1 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -.01em; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .tabs button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 999px;
+                 padding: 6px 14px; font: inherit; font-size: .88rem; cursor: pointer; }
+  .tabs button b { color: var(--ink); margin-right: 5px; }
+  .tabs button.on { background: var(--hosp); color: #fff; border-color: var(--hosp); }
+  .tabs button.on b { color: #fff; }
+  .tabs button.done { border-color: var(--hosp); }
+  #cap { padding: 12px clamp(14px, 3vw, 36px) 6px; min-height: 104px; }
+  #cap h2 { margin: 0 0 4px; font-size: 1.55rem; letter-spacing: -.01em; }
+  #cap p { margin: 0; font-size: 1.12rem; color: #2c4350; max-width: 1100px; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 8px clamp(14px, 3vw, 36px) 8px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .card.hot { border-color: var(--trace); box-shadow: 0 0 0 2px rgba(224, 20, 127, .15); }
+  .card h3 { margin: 0; padding: 10px 14px 0; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: baseline; }
+  .card h3 small { font-weight: 500; color: var(--muted); font-size: .9rem; }
+  svg { width: 100%; height: auto; display: block; }
+  .meters { display: flex; gap: 10px; padding: 0 14px 12px; flex-wrap: wrap; }
+  .meter { flex: 1 1 90px; border-radius: 10px; padding: 6px 10px; background: #f3f7f9; border: 1px solid var(--line); }
+  .meter b { display: block; font-size: 1.7rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .meter span { font-size: .78rem; color: var(--muted); }
+  .m-amber b { color: var(--amber); } .m-red b { color: var(--red); } .m-green b { color: var(--green); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 6px clamp(14px, 3vw, 36px); color: var(--muted); font-size: .85rem; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .legend i.ring { background: none; border: 2px dashed var(--amber); }
+  .legend i.line { width: 18px; height: 4px; border-radius: 2px; background: var(--trace); vertical-align: 2px; }
+  #result { display: none; margin: 4px clamp(14px, 3vw, 36px) 0; padding: 14px 20px; border-radius: 12px; background: var(--hosp); color: #fff;
+            align-items: center; gap: 28px; flex-wrap: wrap; }
+  #result.show { display: flex; }
+  #result .big { font-size: 2.6rem; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; }
+  #result .big small { font-size: 1rem; font-weight: 500; opacity: .8; display: block; margin-top: 4px; }
+  #result .arrow { font-size: 2rem; opacity: .7; }
+  #result .cut { color: #7be0b0; }
+  #result p { margin: 0; flex: 1 1 260px; opacity: .92; font-size: .98rem; }
+  footer { display: flex; align-items: center; gap: 12px; padding: 12px clamp(14px, 3vw, 36px) 20px; flex-wrap: wrap; }
+  footer button.nav { border: 0; border-radius: 10px; padding: 10px 20px; font: inherit; font-weight: 600; cursor: pointer;
+                      background: var(--hosp); color: #fff; }
+  footer button.nav.ghost { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+  footer button:disabled { opacity: .4; cursor: default; }
+  #daybox { display: none; align-items: center; gap: 10px; flex: 1 1 320px; }
+  #daybox.show { display: flex; }
+  #daybox input { flex: 1; accent-color: var(--trace); }
+  #daylabel { min-width: 140px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  #play { border: 1px solid var(--trace); background: var(--trace); color: #fff; border-radius: 10px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  .hint { color: var(--muted); font-size: .82rem; margin-left: auto; }
+  /* map elements */
+  .road { stroke: var(--road); stroke-width: .5; }
+  .nlabel { font-size: 2.3px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: .8px; text-anchor: middle; }
+  .ring { fill: none; stroke: var(--amber); stroke-dasharray: 1.7 .9; opacity: 0; }
+  .ring.show { opacity: 1; }
+  .ring.pulse { animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { stroke-opacity: 1; } 50% { stroke-opacity: .25; } }
+  .badge rect { fill: var(--amber); }
+  .badge text { fill: #fff; font-size: 2.4px; font-weight: 700; text-anchor: middle; }
+  .wbadge rect { fill: var(--red); }
+  .wbadge text { fill: #fff; font-size: 2.2px; font-weight: 700; text-anchor: middle; }
+  .route { fill: none; stroke: var(--trace); stroke-linecap: round; stroke-linejoin: round; opacity: .55; }
+  .rlabel { font-size: 2.1px; font-weight: 700; fill: var(--trace); text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: .9px; }
+  .float { font-size: 3.2px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: .9px; }
+  .van circle { fill: var(--trace); stroke: #fff; stroke-width: .5; }
+  .van text { fill: #fff; font-size: 1.7px; font-weight: 800; text-anchor: middle; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rescuing medicines before they expire</h1>
+  <nav class="tabs" id="tabs"></nav>
+</header>
+<section id="cap"><h2 id="capTitle"></h2><p id="capText"></p></section>
+<main>
+  <section class="card" id="cardL">
+    <h3>Without rescue <small id="dayL"></small></h3>
+    <svg id="mapL" viewBox="-6 -4 112 108" role="img" aria-label="Clinic map without rescue"></svg>
+    <div class="meters">
+      <div class="meter m-amber"><b id="L_risk">0</b><span>units about to expire</span></div>
+      <div class="meter m-red"><b id="L_waste">0</b><span>units thrown away so far</span></div>
+    </div>
+  </section>
+  <section class="card hot" id="cardR">
+    <h3>With our system <small id="dayR"></small></h3>
+    <svg id="mapR" viewBox="-6 -4 112 108" role="img" aria-label="Clinic map with rescue"></svg>
+    <div class="meters">
+      <div class="meter m-amber"><b id="R_risk">0</b><span>units about to expire</span></div>
+      <div class="meter m-green"><b id="R_resc">0</b><span>units rescued so far</span></div>
+      <div class="meter m-red"><b id="R_waste">0</b><span>units thrown away so far</span></div>
+    </div>
+  </section>
+</main>
+<div id="result"></div>
+<div class="legend">
+  <span><i style="background:var(--hosp)"></i>Hospital</span>
+  <span><i style="background:var(--phc)"></i>Health centre</span>
+  <span><i style="background:var(--pharm)"></i>Pharmacy</span>
+  <span><i class="ring"></i>Number = units that will expire unused</span>
+  <span><i class="line"></i>Transfer, number = units sent</span>
+  <span><i style="background:var(--red)"></i>Red tag = units thrown away there</span>
+  <span><i style="background:var(--green)"></i>Rescued</span>
+</div>
+<footer>
+  <button class="nav ghost" id="back">Back</button>
+  <button class="nav" id="next">Next</button>
+  <div id="daybox"><button id="play">Pause</button><input id="slider" type="range" min="0" value="0"><span id="daylabel"></span></div>
+  <span class="hint">Keys: arrows = back / next, space = play / pause</span>
+</footer>
+
+<script>
+const D = /*__DATA__*/null;
+const NS = "http://www.w3.org/2000/svg";
+const byId = Object.fromEntries(D.clinics.map(c => [c.id, c]));
+const kindColour = {hospital: "var(--hosp)", phc: "var(--phc)", pharmacy: "var(--pharm)"};
+const radius = {hospital: 3.4, phc: 2.7, pharmacy: 2.3};
+const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function el(name, attrs, parent) {
+  const n = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+function makeMap(svgId) {
+  const svg = document.getElementById(svgId);
+  const roads = el("g", {}, svg), routes = el("g", {}, svg), nodes = el("g", {}, svg), top = el("g", {}, svg);
+  D.roads.forEach(r => { const a = byId[r.a], b = byId[r.b]; el("line", {x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "road"}, roads); });
+  const m = {svg, routes, top, n: {}};
+  D.clinics.forEach(c => {
+    const g = el("g", {}, nodes), R = radius[c.kind];
+    const ring = el("circle", {cx: c.x, cy: c.y, r: R + 1.6, class: "ring", "stroke-width": 0.9}, g);
+    el("circle", {cx: c.x, cy: c.y, r: R, fill: kindColour[c.kind], stroke: "#fff", "stroke-width": .5}, g);
+    const t = el("text", {x: c.x, y: c.y + R + 3.2, class: "nlabel"}, g); t.textContent = c.name;
+    const badge = el("g", {class: "badge", transform: `translate(${c.x + R + 0.6} ${c.y - R - 1.2})`, opacity: 0}, g);
+    el("rect", {x: -3.2, y: -1.9, width: 6.4, height: 3.8, rx: 1.9}, badge);
+    const bt = el("text", {x: 0, y: 0.95}, badge);
+    const wb = el("g", {class: "wbadge", transform: `translate(${c.x} ${c.y + R + 6.4})`, opacity: 0}, g);
+    const wr = el("rect", {x: -3.6, y: -1.9, width: 7.2, height: 3.8, rx: 1.9}, wb);
+    const wt = el("text", {x: 0, y: 0.95}, wb);
+    m.n[c.id] = {ring, badge, bt, wb, wt, c, R};
+  });
+  return m;
+}
+const L = makeMap("mapL"), Rm = makeMap("mapR");
+
+function setBadges(m, risk, sent, pulse) {
+  for (const c of D.clinics) {
+    const n = m.n[c.id], base = risk[c.id] || 0, left = base - ((sent && sent[c.id]) || 0);
+    n.ring.classList.toggle("show", base > 0);
+    n.ring.classList.toggle("pulse", !!pulse && base > 0);
+    n.ring.setAttribute("stroke-width", (0.7 + Math.min(base, 60) / 60 * 1.0).toFixed(2));
+    n.badge.setAttribute("opacity", left > 0 ? 1 : 0);
+    n.bt.textContent = left;
+  }
+}
+function setWaste(m, wasted) {
+  for (const c of D.clinics) {
+    const n = m.n[c.id], w = wasted[c.id] || 0;
+    n.wb.setAttribute("opacity", w > 0 ? 1 : 0);
+    n.wt.textContent = "\u2212" + w;
+  }
+}
+function pathPoints(path) { return path.map(id => [byId[id].x, byId[id].y]); }
+function pointAt(pts, f) {
+  const seg = [], tot = pts.slice(1).reduce((s, p, i) => { const d = Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]); seg.push(d); return s + d; }, 0);
+  let t = f * tot;
+  for (let i = 0; i < seg.length; i++) {
+    if (t <= seg[i] || i === seg.length - 1) { const u = seg[i] ? Math.min(t / seg[i], 1) : 1;
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * u, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * u]; }
+    t -= seg[i];
+  }
+  return pts[0];
+}
+function clearRoutes(m) { m.routes.innerHTML = ""; m.top.innerHTML = ""; }
+function drawRoutes(m, lots, labels) {
+  clearRoutes(m);
+  lots.forEach(l => {
+    const pts = pathPoints(l.path);
+    el("polyline", {points: pts.map(p => p.join(",")).join(" "), class: "route", "stroke-width": (0.5 + Math.min(l.qty, 30) / 18).toFixed(2)}, m.routes);
+    if (labels) {
+      const mid = pointAt(pts, 0.68), txt = String(l.qty), w = 2.6 + txt.length * 1.5;
+      const g = el("g", {transform: `translate(${mid[0]} ${mid[1]})`}, m.top);
+      el("rect", {x: -w / 2, y: -1.8, width: w, height: 3.6, rx: 1.8, fill: "#fff", stroke: "var(--trace)", "stroke-width": .4}, g);
+      const t = el("text", {x: 0, y: 0.85, class: "rlabel", style: "stroke:none"}, g); t.textContent = txt;
+    }
+  });
+}
+
+let token = 0, step = 0, day = 0, playing = false, runId = 0;
+const live = () => token;
+
+function floatText(m, x, y, text, colour) {
+  const t = el("text", {x, y, class: "float", fill: colour}, m.top); t.textContent = text;
+  const t0 = performance.now();
+  const tick = now => { const f = (now - t0) / 1300; if (f >= 1) { t.remove(); return; }
+    t.setAttribute("y", y - 4 * f); t.setAttribute("opacity", 1 - f * f); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+function animateLot(m, l, delay, dur, tk, onArrive) {
+  return new Promise(resolve => {
+    const pts = pathPoints(l.path), van = el("g", {class: "van"}, m.top);
+    el("circle", {r: 1.9}, van); const lab = el("text", {y: 0.65}, van); lab.textContent = l.qty;
+    van.setAttribute("opacity", 0);
+    const t0 = performance.now() + delay;
+    const tick = now => {
+      if (tk !== token) { van.remove(); resolve(false); return; }
+      if (now < t0) { requestAnimationFrame(tick); return; }
+      const f = Math.min((now - t0) / dur, 1), e = f < .5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+      const p = pointAt(pts, e); van.setAttribute("transform", `translate(${p[0]} ${p[1]})`); van.setAttribute("opacity", 1);
+      if (f >= 1) { van.remove(); onArrive(l); resolve(true); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+function metrics(d, mode) {
+  const off = D.off[d], on = D.on[d], prev = d ? D.on[d - 1].rescuedTotal : 0;
+  document.getElementById("L_risk").textContent = sum(off.risk);
+  document.getElementById("L_waste").textContent = off.wastedTotal;
+  document.getElementById("R_risk").textContent = sum(on.risk);
+  document.getElementById("R_resc").textContent = mode === "post" ? on.rescuedTotal : prev;
+  document.getElementById("R_waste").textContent = on.wastedTotal;
+  const lab = `Day ${d}  |  ${on.clock}`;
+  document.getElementById("dayL").textContent = lab; document.getElementById("dayR").textContent = lab;
+}
+function sentOf(lots) { const s = {}; lots.forEach(l => s[l.src] = (s[l.src] || 0) + l.qty); return s; }
+
+// mode: pre (no transfers shown), plan (routes drawn), animate (vans move), post (finished)
+async function showDay(d, mode, pulse, fast) {
+  const tk = live(), off = D.off[d], on = D.on[d];
+  clearRoutes(L); clearRoutes(Rm);
+  setBadges(L, off.risk, null, pulse); setWaste(L, off.wasted);
+  setWaste(Rm, on.wasted); metrics(d, mode === "animate" ? "pre" : mode);
+  const sent = sentOf(on.lots);
+  if (mode === "pre") { setBadges(Rm, on.risk, null, pulse); return; }
+  if (mode === "plan") { setBadges(Rm, on.risk, null, false); drawRoutes(Rm, on.lots, true); return; }
+  if (mode === "post") { setBadges(Rm, on.risk, sent, false); return; }
+  // animate
+  setBadges(Rm, on.risk, null, false); drawRoutes(Rm, on.lots, false);
+  const arrived = {}; let units = d ? D.on[d - 1].rescuedTotal : 0;
+  const dur = fast ? 1100 : 1700, gap = fast ? 110 : 260;
+  await Promise.all(on.lots.map((l, i) => animateLot(Rm, l, i * gap, dur, tk, lot => {
+    arrived[lot.src] = (arrived[lot.src] || 0) + lot.qty; units += lot.qty;
+    setBadges(Rm, on.risk, arrived, false);
+    document.getElementById("R_resc").textContent = units;
+    const c = byId[lot.dst]; floatText(Rm, c.x, c.y - radius[c.kind] - 1.5, "+" + lot.qty, "#14915a");
+  })));
+  if (tk === token) { setBadges(Rm, on.risk, sent, false); metrics(d, "post"); }
+}
+
+const STEPS = [
+  ["The problem", () => {
+    const risk0 = D.off[0].risk, nC = Object.keys(risk0).length;
+    return `${nC} clinics hold ${sum(risk0)} units that will expire within 7 days, while other clinics run short of the same drugs. Without help, the expiring units are thrown away.`; }],
+  ["Detect: the database notices on its own", () =>
+    "A trigger inside PostgreSQL flags every batch that enters its last 7 days. Amber rings mark clinics holding stock that cannot be used in time. Nobody has to check by hand."],
+  ["Plan: the engine chooses the trips", () =>
+    `Dijkstra finds the fastest road for each transfer. Every trip must arrive before the expiry date and within the drug's cold-chain limit. Each pink line is one planned transfer, labelled with the number of units (${sum(sentOf(D.on[0].lots))} units planned today).`],
+  ["Move: vans carry the stock", () =>
+    "Each transfer is one locked database transaction, so the same units can never be promised twice. Watch the amber numbers shrink as stock leaves and the green numbers show it arriving where it is needed."],
+  ["Fast-forward 14 days", () =>
+    "Same city, same stock, same demand. On the left nothing is done. On the right the system runs a rescue pass every morning. Red labels show units thrown away."],
+  ["Result", () => {
+    const a = D.off[D.days].wastedTotal, b = D.on[D.days].wastedTotal, cut = a ? Math.round(100 * (a - b) / a) : 0;
+    return `Without rescue ${a} units were thrown away; with the system ${b}, which is ${cut}% less. Some stock can never be saved, for example when no clinic needs that drug or the trip is too long for its cold-chain limit. All data is synthetic.`; }],
+];
+const TAB_NAMES = ["Problem", "Detect", "Plan", "Move", "14 days", "Result"];
+
+const tabsEl = document.getElementById("tabs");
+TAB_NAMES.forEach((n, i) => { const b = document.createElement("button"); b.innerHTML = `<b>${i + 1}</b>${n}`; b.onclick = () => go(i); tabsEl.appendChild(b); });
+const slider = document.getElementById("slider"); slider.max = D.days;
+
+function updateUI() {
+  [...tabsEl.children].forEach((b, i) => { b.classList.toggle("on", i === step); b.classList.toggle("done", i < step); });
+  document.getElementById("capTitle").textContent = STEPS[step][0];
+  document.getElementById("capText").textContent = STEPS[step][1]();
+  document.getElementById("back").disabled = step === 0;
+  document.getElementById("next").disabled = step === STEPS.length - 1;
+  document.getElementById("daybox").classList.toggle("show", step === 4);
+  document.getElementById("play").textContent = playing ? "Pause" : (day >= D.days ? "Replay" : "Play");
+  slider.value = day; document.getElementById("daylabel").textContent = `Day ${day} of ${D.days}`;
+  const res = document.getElementById("result");
+  res.classList.toggle("show", step === 5);
+  if (step === 5) {
+    const a = D.off[D.days].wastedTotal, b = D.on[D.days].wastedTotal, r = D.on[D.days].rescuedTotal, cut = a ? Math.round(100 * (a - b) / a) : 0;
+    res.innerHTML = `<div class="big">${a}<small>units thrown away without rescue</small></div><div class="arrow">&rarr;</div>
+      <div class="big">${b}<small>units thrown away with our system</small></div>
+      <div class="big cut">&minus;${cut}%<small>${r} units rescued</small></div>
+      <p>Same stock, same demand, same 14 days. The difference is a database that notices risk by itself, routes that respect deadlines, and transfers that cannot be double-booked.</p>`;
+  }
+}
+
+async function runDays() {
+  const tk = live(), run = ++runId; playing = true; updateUI();
+  if (day >= D.days) { day = 0; await showDay(0, "post"); updateUI(); }
+  while (playing && tk === token && run === runId && day < D.days) {
+    await sleep(450); if (!playing || tk !== token || run !== runId) break;
+    day += 1; slider.value = day; updateUI();
+    await showDay(day, "animate", false, true);
+    await sleep(350);
+  }
+  if (tk === token && run === runId) { playing = false; updateUI(); }
+}
+
+async function go(s) {
+  token++; playing = false; step = Math.max(0, Math.min(STEPS.length - 1, s));
+  const tk = token;
+  document.getElementById("cardR").classList.toggle("hot", true);
+  if (step <= 1) { day = 0; updateUI(); await showDay(0, "pre", step === 1); }
+  else if (step === 2) { day = 0; updateUI(); await showDay(0, "plan"); }
+  else if (step === 3) { day = 0; updateUI(); await showDay(0, "animate", false, false); }
+  else if (step === 4) { day = 0; updateUI(); await showDay(0, "post"); await sleep(700); if (tk === token) runDays(); }
+  else { day = D.days; updateUI(); await showDay(D.days, "post"); }
+}
+document.getElementById("next").onclick = () => go(step + 1);
+document.getElementById("back").onclick = () => go(step - 1);
+document.getElementById("play").onclick = () => { if (playing) { playing = false; updateUI(); } else { runDays(); } };
+slider.oninput = async () => { token++; playing = false; day = +slider.value; updateUI(); await showDay(day, "post"); };
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") go(step + 1);
+  else if (e.key === "ArrowLeft") go(step - 1);
+  else if (e.key === " " && step === 4) { e.preventDefault(); document.getElementById("play").click(); }
+});
+go(0);
+</script>
+</body>
+</html>

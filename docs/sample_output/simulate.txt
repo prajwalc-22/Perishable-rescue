@@ -1,0 +1,179 @@
+
+──────────────────────────────────── 1. Fresh database: schema, trigger, seed data ─────────────────────────────────────
+Loaded 15 clinics, 48 directed road links, 10 drugs, 141 batches.
+╭──────────────────────────────────────────── Perishable Inventory Rescue ─────────────────────────────────────────────╮
+│ Simulated time Mon 02 Mar 2026 08:00   |   flagged batches 11   |   at-risk surplus 313 units in 11 batches   |      │
+│ expired on shelf 1                                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+No application code flagged these batches: the PL/pgSQL trigger queued them on INSERT.
+               Flagged by the expiry trigger (with at-risk surplus)                
+                                                                                   
+  Pri   Clinic                    Drug     Batch       Qty   At-risk   Expires in  
+ ───────────────────────────────────────────────────────────────────────────────── 
+    1   HealthPlus Pharmacy       EM-ADR   E2-EM-ADR    12        12        1.0 d  
+    2   Central City Hospital     EM-ADR   S2-EM-ADR    30        18        2.0 d  
+    2   Central City Hospital     INS-R    S1-INS-R     70        49        3.0 d  
+    2   South District Hospital   VAC-HB   S4-VAC-HB    40        28        3.0 d  
+    2   North District Hospital   ON-HEP   S8-ON-HEP    45        30        3.0 d  
+    2   Hillcrest PHC             VAC-HB   U1-VAC-HB    36        27        3.0 d  
+    3   North District Hospital   AB-CEF   S3-AB-CEF    90        22        4.0 d  
+    3   Greenfield Pharmacy       AN-DIC   U2-AN-DIC    50        38        4.0 d  
+    3   South District Hospital   INS-G    S5-INS-G     50        20        5.0 d  
+    3   CareFirst Pharmacy        AB-AMX   S7-AB-AMX    80        45        5.0 d  
+    3   MedPoint Pharmacy A       AS-SAL   S6-AS-SAL    60        24        6.0 d  
+                                                                                   
+
+───────────────────────────── 2. Rescue plan (Dijkstra routes + greedy EDF + van loading) ──────────────────────────────
+           Van loading strategies (cold-box 40, 1 trip(s) per clinic)           
+                                                                                
+  Strategy                        Units rescued   Clinical value   vs knapsack  
+ ────────────────────────────────────────────────────────────────────────────── 
+  0/1 knapsack (value only)                 121              963          100%  
+  0/1 knapsack + deferral guard             115              910           94%  
+  Greedy EDF first-fit                      108              796           83%  
+  Greedy value density                      120              954           99%  
+                                                                                
+Van from #1 Central City Hospital  |  trip 1  |  leaves +0 min  |  cold-box 60/60             
+                                                                                              
+  Drug     Qty   To                        Route        Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────────────────── 
+  EM-ADR     4   #9 Parkside PHC           1 > 9          9 min   240 min              2.0 d  
+  EM-ADR     3   #4 Eastside PHC           1 > 4         12 min   240 min              2.0 d  
+  EM-ADR     4   #5 Westside PHC           1 > 5         14 min   240 min              2.0 d  
+  INS-R     11   #9 Parkside PHC           1 > 9          9 min    60 min              3.0 d  
+  INS-R     11   #4 Eastside PHC           1 > 4         12 min    60 min              3.0 d  
+  INS-R     11   #5 Westside PHC           1 > 5         14 min    60 min              3.0 d  
+  INS-R     14   #12 CareFirst Pharmacy    1 > 9 > 12    19 min    60 min              3.0 d  
+  INS-R      2   #13 HealthPlus Pharmacy   1 > 5 > 13    33 min    60 min              3.0 d  
+                                                                                              
+Van from #1 Central City Hospital  |  trip 2  |  leaves +66 min  |  cold-box 4/60    
+                                                                                     
+  Drug     Qty   To                Route       Transit     Limit   Slack at arrival  
+ ─────────────────────────────────────────────────────────────────────────────────── 
+  EM-ADR     4   #6 Lakeview PHC   1 > 4 > 6    26 min   240 min              1.9 d  
+                                                                                     
+Van from #2 North District Hospital  |  trip 1  |  leaves +0 min  |  cold-box 56/60             
+                                                                                                
+  Drug     Qty   To                           Route       Transit     Limit   Slack at arrival  
+ ────────────────────────────────────────────────────────────────────────────────────────────── 
+  ON-HEP    17   #3 South District Hospital   2 > 1 > 3    38 min   360 min              3.0 d  
+  AB-CEF    11   #10 MedPoint Pharmacy A      2 > 10       10 min   240 min              4.0 d  
+  AB-CEF    11   #6 Lakeview PHC              2 > 6        15 min   240 min              4.0 d  
+                                                                                                
+Van from #2 North District Hospital  |  trip 2  |  leaves +76 min  |  cold-box    
+20/60                                                                             
+                                                                                  
+  Drug     Qty   To                 Route   Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────── 
+  ON-HEP     5   #6 Lakeview PHC    2 > 6    15 min   360 min              2.9 d  
+  ON-HEP     5   #7 Hillcrest PHC   2 > 7    22 min   360 min              2.9 d  
+                                                                                  
+Van from #3 South District Hospital  |  trip 1  |  leaves +0 min  |  cold-box 56/60          
+                                                                                             
+  Drug     Qty   To                        Route        Transit    Limit   Slack at arrival  
+ ─────────────────────────────────────────────────────────────────────────────────────────── 
+  VAC-HB     8   #8 Riverside PHC          3 > 11 > 8    22 min   45 min              3.0 d  
+  INS-G     19   #11 MedPoint Pharmacy B   3 > 11        13 min   60 min              5.0 d  
+  INS-G      1   #15 Unity Pharmacy        3 > 15        18 min   60 min              5.0 d  
+                                                                                             
+Van from #3 South District Hospital  |  trip 2  |  leaves +44 min  |  cold-box 16/60
+                                                                                    
+  Drug     Qty   To                Route       Transit    Limit   Slack at arrival  
+ ────────────────────────────────────────────────────────────────────────────────── 
+  VAC-HB     8   #5 Westside PHC   3 > 1 > 5    33 min   45 min              2.9 d  
+                                                                                    
+Van from #10 MedPoint Pharmacy A  |  trip 1  |  leaves +0 min  |  cold-box 60/60  
+                                                                                  
+  Drug     Qty   To                Route    Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────── 
+  AS-SAL    20   #5 Westside PHC   10 > 5    16 min   480 min              6.0 d  
+                                                                                  
+Van from #10 MedPoint Pharmacy A  |  trip 2  |  leaves +32 min  |  cold-box 12/60     
+                                                                                      
+  Drug     Qty   To                Route        Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────────── 
+  AS-SAL     4   #6 Lakeview PHC   10 > 2 > 6    25 min   480 min              6.0 d  
+                                                                                      
+Van from #12 CareFirst Pharmacy  |  trip 1  |  leaves +0 min  |  cold-box 60/60   
+                                                                                  
+  Drug     Qty   To                Route    Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────── 
+  AB-AMX    20   #9 Parkside PHC   12 > 9     9 min   480 min              5.0 d  
+                                                                                  
+Van from #12 CareFirst Pharmacy  |  trip 2  |  leaves +18 min  |  cold-box 60/60  
+                                                                                  
+  Drug     Qty   To                Route    Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────── 
+  AB-AMX    20   #4 Eastside PHC   12 > 4    17 min   480 min              5.0 d  
+                                                                                  
+Van from #13 HealthPlus Pharmacy  |  trip 1  |  leaves +0 min  |  cold-box 8/60               
+                                                                                              
+  Drug     Qty   To                Route                Transit     Limit   Slack at arrival  
+ ──────────────────────────────────────────────────────────────────────────────────────────── 
+  EM-ADR     2   #5 Westside PHC   13 > 5                18 min   240 min              1.0 d  
+  EM-ADR     2   #9 Parkside PHC   13 > 5 > 1 > 9        40 min   240 min              1.0 d  
+  EM-ADR     2   #4 Eastside PHC   13 > 5 > 1 > 4        43 min   240 min              1.0 d  
+  EM-ADR     2   #6 Lakeview PHC   13 > 5 > 1 > 4 > 6    57 min   240 min              1.0 d  
+                                                                                              
+Could not be rescued                                                                                             
+                                                                                                                 
+  Clinic                       Drug     Units   Why                                                              
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  #13 HealthPlus Pharmacy      EM-ADR   4       demand already covered or clinics cannot use more before expiry  
+  #1 Central City Hospital     EM-ADR   3       demand already covered or clinics cannot use more before expiry  
+  #2 North District Hospital   ON-HEP   3       demand already covered or clinics cannot use more before expiry  
+  #3 South District Hospital   VAC-HB   12      demand already covered or clinics cannot use more before expiry  
+  #7 Hillcrest PHC             VAC-HB   27      short clinics are beyond the transit / cold-chain limit          
+  #14 Greenfield Pharmacy      AN-DIC   38      no other clinic is short of this drug                            
+  #12 CareFirst Pharmacy       AB-AMX   5       van capacity or deadline (not loaded in time)                    
+                                                                                                                 
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Strategy knapsack_edf | van cold-box 60 | rescued 221/313 units (71%) | clinical value 1608 | trips 11               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+─────────────────────────── 3. Commit transfers atomically (row locks, no double allocation) ───────────────────────────
+26 transfers committed, 0 rejected
+Batches with negative stock: 0
+
+────────────────────────────── 4. Run 14 simulated days with a rescue pass every morning ───────────────────────────────
+                                                                      
+  Day   Queue at-risk   Rescued today   Rescued total   Wasted total  
+ ──────────────────────────────────────────────────────────────────── 
+    0             313             221             221              0  
+    1              96              19             240              4  
+    2             111              36             276              6  
+    3              58              20             296             43  
+    4               0               0             296             81  
+    5               0               0             296             81  
+    6               0               0             296             81  
+    7               0               0             296             81  
+    8               0               0             296             81  
+    9               0               0             296             81  
+   10               0               0             296             81  
+   11               0               0             296             81  
+   12               0               0             296             81  
+   13               0               0             296             81  
+   14               0               0             296             81  
+                                                                      
+                    Clinic waste ranking (materialized view + RANK() window)                     
+                                                                                                 
+  #   Clinic                    Type       At risk 7d   Wasted   Sent out   Received   Rescue %  
+ ─────────────────────────────────────────────────────────────────────────────────────────────── 
+  1   Greenfield Pharmacy       pharmacy            0       38          0          0        0.0  
+  2   Hillcrest PHC             phc                 0       27          0          6        0.0  
+  3   Riverside PHC             phc                 0       25          0          9        0.0  
+  4   South District Hospital   hospital            0       10         58         18       85.3  
+  5   HealthPlus Pharmacy       pharmacy            0        4          8          2       66.7  
+  6   Central City Hospital     hospital            0        2        101          0       98.1  
+  7   CareFirst Pharmacy        pharmacy            0        0         45         30      100.0  
+  7   Eastside PHC              phc                 0        0          0         57          -  
+                                                                                                 
+
+───────────────────────────────────────── 5. Same city, same stock, no rescue ──────────────────────────────────────────
+                                                 
+                   Units wasted   Units rescued  
+ ─────────────────────────────────────────────── 
+  Without rescue            377               0  
+  With rescue                81             296  
+                                                 
+Waste reduced by 79% over 14 simulated days (377 -> 81 units) on this synthetic network.

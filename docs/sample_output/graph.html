@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic network: rescue routes</title>
+<style>
+  :root {
+    --bg: #f2f5f6; --card: #ffffff; --ink: #15252e; --muted: #5e7480; --line: #d9e1e5;
+    --road: #c4cfd5; --route: #0e8a96; --amber: #d88a00; --red: #bf3b2e;
+    --hospital: #0b5563; --phc: #3f7c95; --pharmacy: #8199a6; --focus: #0e8a96;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1a20; --card: #16252d; --ink: #e6eef1; --muted: #92a8b3; --line: #29404b;
+      --road: #3a525e; --route: #3cc3cf; --amber: #f0a928; --red: #ee6a5c;
+      --hospital: #54b4c4; --phc: #6aa5bd; --pharmacy: #8fa7b3;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 22px clamp(16px, 4vw, 40px) 10px; display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: baseline; }
+  h1 { font-size: 1.35rem; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .clock { color: var(--muted); }
+  .stats { display: flex; gap: 28px; flex-wrap: wrap; margin-left: auto; }
+  .stat b { display: block; font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: .82rem; }
+  main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 20px;
+         padding: 10px clamp(16px, 4vw, 40px) 40px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .map { position: relative; padding: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  .road { stroke: var(--road); stroke-width: .5; }
+  .road.on { stroke: var(--route); stroke-width: .9; }
+  .route { fill: none; stroke: var(--route); stroke-linecap: round; stroke-linejoin: round; opacity: .28; transition: opacity .12s; }
+  .route.on { opacity: 1; }
+  .route.dim { opacity: .08; }
+  .node { cursor: default; }
+  .node text { font-size: 2.3px; fill: var(--ink); paint-order: stroke; stroke: var(--card); stroke-width: .7px; }
+  .badge { font-size: 2.2px; font-weight: 700; fill: #fff; text-anchor: middle; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 14px 12px; color: var(--muted); font-size: .82rem;
+            border-top: 1px solid var(--line); }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .panel { padding: 6px 0 10px; max-height: 78vh; overflow: auto; }
+  .panel h2 { font-size: .95rem; margin: 12px 16px 6px; font-weight: 650; }
+  .src { margin: 0 16px; padding: 8px 0 2px; color: var(--muted); font-size: .85rem; }
+  button.lot { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
+               width: 100%; padding: 8px 16px; cursor: pointer; border-top: 1px solid var(--line); }
+  button.lot:hover, button.lot.sel { background: color-mix(in srgb, var(--route) 12%, transparent); }
+  button.lot:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .lot small { color: var(--muted); grid-column: 1 / -1; }
+  .lot b { font-variant-numeric: tabular-nums; }
+  .warn { margin: 6px 16px; padding: 8px 10px; border-left: 3px solid var(--amber); font-size: .85rem; color: var(--muted); }
+  .warn b { color: var(--ink); }
+  .toolbar { display: flex; gap: 10px; padding: 6px 16px 4px; }
+  .toolbar button { font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+                    background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  .toolbar button:focus-visible { outline: 2px solid var(--focus); }
+  #tip { position: fixed; pointer-events: none; z-index: 5; background: var(--ink); color: var(--bg); padding: 8px 10px;
+         border-radius: 6px; font-size: .82rem; max-width: 260px; display: none; }
+  #tip b { display: block; margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clinic network and rescue routes</h1>
+  <span class="clock" id="clock"></span>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <section class="card map" aria-label="Clinic network map">
+    <svg id="map" viewBox="0 0 100 100" role="img" aria-label="Schematic map of 15 clinics, road links and planned rescue transfers"></svg>
+    <div class="legend" id="legend"></div>
+  </section>
+  <section class="card panel" aria-label="Planned transfers">
+    <div class="toolbar"><button id="all" type="button" aria-pressed="false">Show all routes</button>
+      <button id="clear" type="button">Clear selection</button></div>
+    <div id="lots"></div>
+  </section>
+</main>
+<div id="tip" role="status"></div>
+<script>
+const DATA = {"clock": "Mon 02 Mar 2026, 08:00", "clinics": [{"id": 1, "name": "Central City Hospital", "kind": "hospital", "x": 50.0, "y": 48.0}, {"id": 2, "name": "North District Hospital", "kind": "hospital", "x": 50.0, "y": 10.0}, {"id": 3, "name": "South District Hospital", "kind": "hospital", "x": 52.0, "y": 90.0}, {"id": 4, "name": "Eastside PHC", "kind": "phc", "x": 80.0, "y": 46.0}, {"id": 5, "name": "Westside PHC", "kind": "phc", "x": 16.0, "y": 48.0}, {"id": 6, "name": "Lakeview PHC", "kind": "phc", "x": 70.0, "y": 22.0}, {"id": 7, "name": "Hillcrest PHC", "kind": "phc", "x": 90.0, "y": 10.0}, {"id": 8, "name": "Riverside PHC", "kind": "phc", "x": 14.0, "y": 88.0}, {"id": 9, "name": "Parkside PHC", "kind": "phc", "x": 62.0, "y": 58.0}, {"id": 10, "name": "MedPoint Pharmacy A", "kind": "pharmacy", "x": 30.0, "y": 24.0}, {"id": 11, "name": "MedPoint Pharmacy B", "kind": "pharmacy", "x": 34.0, "y": 80.0}, {"id": 12, "name": "CareFirst Pharmacy", "kind": "pharmacy", "x": 76.0, "y": 66.0}, {"id": 13, "name": "HealthPlus Pharmacy", "kind": "pharmacy", "x": 22.0, "y": 68.0}, {"id": 14, "name": "Greenfield Pharmacy", "kind": "pharmacy", "x": 92.0, "y": 78.0}, {"id": 15, "name": "Unity Pharmacy", "kind": "pharmacy", "x": 72.0, "y": 88.0}], "roads": [{"a": 1, "b": 2, "ab": 18, "ba": 18}, {"a": 1, "b": 3, "ab": 20, "ba": 19}, {"a": 1, "b": 4, "ab": 12, "ba": 14}, {"a": 1, "b": 5, "ab": 14, "ba": 13}, {"a": 1, "b": 9, "ab": 9, "ba": 10}, {"a": 2, "b": 10, "ab": 10, "ba": 10}, {"a": 2, "b": 6, "ab": 15, "ba": 14}, {"a": 2, "b": 7, "ab": 22, "ba": 24}, {"a": 6, "b": 7, "ab": 12, "ba": 11}, {"a": 4, "b": 6, "ab": 14, "ba": 13}, {"a": 5, "b": 10, "ab": 17, "ba": 16}, {"a": 5, "b": 13, "ab": 19, "ba": 18}, {"a": 4, "b": 9, "ab": 8, "ba": 8}, {"a": 4, "b": 12, "ab": 14, "ba": 17}, {"a": 9, "b": 12, "ab": 10, "ba": 9}, {"a": 12, "b": 14, "ab": 12, "ba": 12}, {"a": 12, "b": 15, "ab": 15, "ba": 17}, {"a": 14, "b": 15, "ab": 12, "ba": 15}, {"a": 3, "b": 11, "ab": 13, "ba": 14}, {"a": 3, "b": 15, "ab": 18, "ba": 19}, {"a": 8, "b": 11, "ab": 11, "ba": 9}, {"a": 11, "b": 13, "ab": 11, "ba": 10}, {"a": 8, "b": 13, "ab": 19, "ba": 16}, {"a": 7, "b": 14, "ab": 40, "ba": 40}], "risk": {"1": {"units": 67, "min_hours": 48.0, "batches": [{"drug": "EM-ADR", "units": 18, "hours": 48.0}, {"drug": "INS-R", "units": 49, "hours": 72.0}]}, "2": {"units": 52, "min_hours": 72.0, "batches": [{"drug": "ON-HEP", "units": 30, "hours": 72.0}, {"drug": "AB-CEF", "units": 22, "hours": 96.0}]}, "3": {"units": 48, "min_hours": 72.0, "batches": [{"drug": "VAC-HB", "units": 28, "hours": 72.0}, {"drug": "INS-G", "units": 20, "hours": 120.0}]}, "4": {"units": 0, "min_hours": null, "batches": []}, "5": {"units": 0, "min_hours": null, "batches": []}, "6": {"units": 0, "min_hours": null, "batches": []}, "7": {"units": 27, "min_hours": 72.0, "batches": [{"drug": "VAC-HB", "units": 27, "hours": 72.0}]}, "8": {"units": 0, "min_hours": null, "batches": []}, "9": {"units": 0, "min_hours": null, "batches": []}, "10": {"units": 24, "min_hours": 144.0, "batches": [{"drug": "AS-SAL", "units": 24, "hours": 144.0}]}, "11": {"units": 0, "min_hours": null, "batches": []}, "12": {"units": 45, "min_hours": 120.0, "batches": [{"drug": "AB-AMX", "units": 45, "hours": 120.0}]}, "13": {"units": 12, "min_hours": 24.0, "batches": [{"drug": "EM-ADR", "units": 12, "hours": 24.0}]}, "14": {"units": 38, "min_hours": 96.0, "batches": [{"drug": "AN-DIC", "units": 38, "hours": 96.0}]}, "15": {"units": 0, "min_hours": null, "batches": []}}, "short": {"1": [], "2": [], "3": [{"drug": "ON-HEP", "units": 29}], "4": [{"drug": "INS-R", "units": 24}, {"drug": "AB-CEF", "units": 25}, {"drug": "AB-AMX", "units": 34}, {"drug": "EM-ADR", "units": 17}, {"drug": "AS-SAL", "units": 26}], "5": [{"drug": "INS-R", "units": 22}, {"drug": "INS-G", "units": 16}, {"drug": "VAC-HB", "units": 17}, {"drug": "AB-AMX", "units": 34}, {"drug": "EM-ADR", "units": 16}, {"drug": "AS-SAL", "units": 22}], "6": [{"drug": "AB-CEF", "units": 28}, {"drug": "EM-ADR", "units": 17}, {"drug": "EM-ATR", "units": 10}, {"drug": "ON-HEP", "units": 11}, {"drug": "AS-SAL", "units": 26}], "7": [{"drug": "AB-CEF", "units": 26}, {"drug": "EM-ATR", "units": 10}, {"drug": "ON-HEP", "units": 11}], "8": [{"drug": "VAC-HB", "units": 17}], "9": [{"drug": "INS-R", "units": 21}, {"drug": "AB-AMX", "units": 37}, {"drug": "EM-ADR", "units": 17}, {"drug": "EM-ATR", "units": 10}, {"drug": "AS-SAL", "units": 21}], "10": [{"drug": "AB-CEF", "units": 16}], "11": [{"drug": "INS-G", "units": 22}], "12": [{"drug": "INS-R", "units": 28}, {"drug": "INS-G", "units": 21}], "13": [{"drug": "INS-R", "units": 32}, {"drug": "INS-G", "units": 22}, {"drug": "AB-AMX", "units": 47}], "14": [{"drug": "INS-G", "units": 21}], "15": [{"drug": "INS-G", "units": 22}]}, "lots": [{"src": 1, "dst": 9, "drug": "EM-ADR", "qty": 4, "minutes": 9, "limit": 240, "path": [1, 9], "trip": 1, "slackDays": 2.0}, {"src": 1, "dst": 4, "drug": "EM-ADR", "qty": 3, "minutes": 12, "limit": 240, "path": [1, 4], "trip": 1, "slackDays": 2.0}, {"src": 1, "dst": 5, "drug": "EM-ADR", "qty": 4, "minutes": 14, "limit": 240, "path": [1, 5], "trip": 1, "slackDays": 2.0}, {"src": 1, "dst": 9, "drug": "INS-R", "qty": 11, "minutes": 9, "limit": 60, "path": [1, 9], "trip": 1, "slackDays": 3.0}, {"src": 1, "dst": 4, "drug": "INS-R", "qty": 11, "minutes": 12, "limit": 60, "path": [1, 4], "trip": 1, "slackDays": 3.0}, {"src": 1, "dst": 5, "drug": "INS-R", "qty": 11, "minutes": 14, "limit": 60, "path": [1, 5], "trip": 1, "slackDays": 3.0}, {"src": 1, "dst": 12, "drug": "INS-R", "qty": 14, "minutes": 19, "limit": 60, "path": [1, 9, 12], "trip": 1, "slackDays": 3.0}, {"src": 1, "dst": 13, "drug": "INS-R", "qty": 2, "minutes": 33, "limit": 60, "path": [1, 5, 13], "trip": 1, "slackDays": 3.0}, {"src": 1, "dst": 6, "drug": "EM-ADR", "qty": 4, "minutes": 26, "limit": 240, "path": [1, 4, 6], "trip": 2, "slackDays": 1.9}, {"src": 2, "dst": 3, "drug": "ON-HEP", "qty": 17, "minutes": 38, "limit": 360, "path": [2, 1, 3], "trip": 1, "slackDays": 3.0}, {"src": 2, "dst": 10, "drug": "AB-CEF", "qty": 11, "minutes": 10, "limit": 240, "path": [2, 10], "trip": 1, "slackDays": 4.0}, {"src": 2, "dst": 6, "drug": "AB-CEF", "qty": 11, "minutes": 15, "limit": 240, "path": [2, 6], "trip": 1, "slackDays": 4.0}, {"src": 2, "dst": 6, "drug": "ON-HEP", "qty": 5, "minutes": 15, "limit": 360, "path": [2, 6], "trip": 2, "slackDays": 2.9}, {"src": 2, "dst": 7, "drug": "ON-HEP", "qty": 5, "minutes": 22, "limit": 360, "path": [2, 7], "trip": 2, "slackDays": 2.9}, {"src": 3, "dst": 8, "drug": "VAC-HB", "qty": 8, "minutes": 22, "limit": 45, "path": [3, 11, 8], "trip": 1, "slackDays": 3.0}, {"src": 3, "dst": 11, "drug": "INS-G", "qty": 19, "minutes": 13, "limit": 60, "path": [3, 11], "trip": 1, "slackDays": 5.0}, {"src": 3, "dst": 15, "drug": "INS-G", "qty": 1, "minutes": 18, "limit": 60, "path": [3, 15], "trip": 1, "slackDays": 5.0}, {"src": 3, "dst": 5, "drug": "VAC-HB", "qty": 8, "minutes": 33, "limit": 45, "path": [3, 1, 5], "trip": 2, "slackDays": 2.9}, {"src": 10, "dst": 5, "drug": "AS-SAL", "qty": 20, "minutes": 16, "limit": 480, "path": [10, 5], "trip": 1, "slackDays": 6.0}, {"src": 10, "dst": 6, "drug": "AS-SAL", "qty": 4, "minutes": 25, "limit": 480, "path": [10, 2, 6], "trip": 2, "slackDays": 6.0}, {"src": 12, "dst": 9, "drug": "AB-AMX", "qty": 20, "minutes": 9, "limit": 480, "path": [12, 9], "trip": 1, "slackDays": 5.0}, {"src": 12, "dst": 4, "drug": "AB-AMX", "qty": 20, "minutes": 17, "limit": 480, "path": [12, 4], "trip": 2, "slackDays": 5.0}, {"src": 13, "dst": 5, "drug": "EM-ADR", "qty": 2, "minutes": 18, "limit": 240, "path": [13, 5], "trip": 1, "slackDays": 1.0}, {"src": 13, "dst": 9, "drug": "EM-ADR", "qty": 2, "minutes": 40, "limit": 240, "path": [13, 5, 1, 9], "trip": 1, "slackDays": 1.0}, {"src": 13, "dst": 4, "drug": "EM-ADR", "qty": 2, "minutes": 43, "limit": 240, "path": [13, 5, 1, 4], "trip": 1, "slackDays": 1.0}, {"src": 13, "dst": 6, "drug": "EM-ADR", "qty": 2, "minutes": 57, "limit": 240, "path": [13, 5, 1, 4, 6], "trip": 1, "slackDays": 1.0}], "summary": {"atRisk": 313, "rescued": 221, "strategy": "knapsack_edf", "capacity": 60, "unrescued": [{"clinic": 13, "drug": "EM-ADR", "qty": 4, "reason": "demand already covered or clinics cannot use more before expiry"}, {"clinic": 1, "drug": "EM-ADR", "qty": 3, "reason": "demand already covered or clinics cannot use more before expiry"}, {"clinic": 2, "drug": "ON-HEP", "qty": 3, "reason": "demand already covered or clinics cannot use more before expiry"}, {"clinic": 3, "drug": "VAC-HB", "qty": 12, "reason": "demand already covered or clinics cannot use more before expiry"}, {"clinic": 7, "drug": "VAC-HB", "qty": 27, "reason": "short clinics are beyond the transit / cold-chain limit"}, {"clinic": 14, "drug": "AN-DIC", "qty": 38, "reason": "no other clinic is short of this drug"}, {"clinic": 12, "drug": "AB-AMX", "qty": 5, "reason": "van capacity or deadline (not loaded in time)"}]}};
+const NS = "http://www.w3.org/2000/svg";
+const byId = Object.fromEntries(DATA.clinics.map(c => [c.id, c]));
+const colour = {hospital: "var(--hospital)", phc: "var(--phc)", pharmacy: "var(--pharmacy)"};
+const radius = {hospital: 3.4, phc: 2.6, pharmacy: 2.2};
+const svg = document.getElementById("map");
+const tip = document.getElementById("tip");
+let selected = null, showAll = false;
+
+function el(name, attrs = {}, parent = svg) {
+  const n = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  parent.appendChild(n);
+  return n;
+}
+const d = DATA.summary;
+document.getElementById("clock").textContent = DATA.clock;
+document.getElementById("stats").innerHTML = d
+  ? `<div class="stat"><b>${d.atRisk}</b><span>units at risk</span></div>
+     <div class="stat"><b>${d.rescued}</b><span>units in the plan</span></div>
+     <div class="stat"><b>${d.atRisk ? Math.round(100 * d.rescued / d.atRisk) : 100}%</b><span>of at-risk stock covered</span></div>`
+  : "";
+
+// roads
+const roadEls = {};
+DATA.roads.forEach(r => {
+  const a = byId[r.a], b = byId[r.b];
+  const line = el("line", {x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "road"});
+  el("title", {}, line).textContent = `${a.name} to ${b.name}: ${r.ab ?? "-"} min, back ${r.ba ?? "-"} min`;
+  roadEls[[r.a, r.b].sort((x, y) => x - y).join("-")] = line;
+});
+
+// routes (one polyline per lot; width follows quantity)
+const routeEls = DATA.lots.map((l, i) => {
+  const pts = l.path.map(id => `${byId[id].x},${byId[id].y}`).join(" ");
+  const p = el("polyline", {points: pts, class: "route", "stroke-width": (0.5 + Math.min(l.qty, 30) / 18).toFixed(2)});
+  p.dataset.i = i;
+  return p;
+});
+
+// clinics
+DATA.clinics.forEach(c => {
+  const g = el("g", {class: "node", tabindex: 0, "aria-label": c.name});
+  const risk = DATA.risk[c.id], short = DATA.short[c.id];
+  if (risk.units > 0) {
+    const urgent = risk.min_hours !== null && risk.min_hours <= 48;
+    el("circle", {cx: c.x, cy: c.y, r: radius[c.kind] + 1.7, fill: "none",
+                  stroke: urgent ? "var(--red)" : "var(--amber)", "stroke-width": 0.9, "stroke-dasharray": "1.6 0.9"}, g);
+  }
+  el("circle", {cx: c.x, cy: c.y, r: radius[c.kind], fill: colour[c.kind]}, g);
+  const label = el("text", {x: c.x, y: c.y + radius[c.kind] + (risk.units > 0 ? 4.9 : 3.4), "text-anchor": "middle"}, g);
+  label.textContent = c.name;
+  if (short.length) {
+    el("circle", {cx: c.x + radius[c.kind] * .8, cy: c.y - radius[c.kind] * .8, r: 1.35, fill: "var(--route)"}, g);
+    const t = el("text", {x: c.x + radius[c.kind] * .8, y: c.y - radius[c.kind] * .8 + .8, class: "badge"}, g);
+    t.textContent = short.length; t.style.stroke = "none";
+  }
+  const show = ev => {
+    let html = `<b>${c.name}</b>${c.kind}`;
+    if (risk.units) html += `<br>At risk: ${risk.batches.map(b => `${b.units} ${b.drug} (${(b.hours / 24).toFixed(1)} d)`).join(", ")}`;
+    if (short.length) html += `<br>Short of: ${short.map(s => `${s.drug} ${s.units}`).join(", ")}`;
+    tip.innerHTML = html; tip.style.display = "block";
+    const r = g.getBoundingClientRect();
+    tip.style.left = Math.min(r.right + 8, innerWidth - 280) + "px"; tip.style.top = Math.max(8, r.top - 10) + "px";
+  };
+  g.addEventListener("mouseenter", show); g.addEventListener("focus", show);
+  g.addEventListener("mouseleave", () => tip.style.display = "none"); g.addEventListener("blur", () => tip.style.display = "none");
+});
+
+// legend
+document.getElementById("legend").innerHTML =
+  `<span><i style="background:var(--hospital)"></i>Hospital</span>
+   <span><i style="background:var(--phc)"></i>Health centre</span>
+   <span><i style="background:var(--pharmacy)"></i>Pharmacy</span>
+   <span><i style="border:2px dashed var(--red);background:none"></i>Expires within 2 days</span>
+   <span><i style="border:2px dashed var(--amber);background:none"></i>Has surplus to move</span>
+   <span><i style="background:var(--route)"></i>Short of stock (count of drugs)</span>`;
+
+// transfer list
+const lots = document.getElementById("lots");
+if (!DATA.lots.length) {
+  lots.innerHTML = `<h2>No transfers planned</h2><div class="warn">Nothing flagged right now has a clinic that can use it in time.</div>`;
+} else {
+  const groups = {};
+  DATA.lots.forEach((l, i) => (groups[l.src] ??= []).push([l, i]));
+  Object.keys(groups).forEach(src => {
+    const h = document.createElement("div"); h.className = "src";
+    h.textContent = `From ${byId[src].name}`; lots.appendChild(h);
+    groups[src].forEach(([l, i]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "lot"; b.dataset.i = i;
+      b.innerHTML = `<span><b>${l.qty}</b> ${l.drug} to ${byId[l.dst].name}</span><span>${l.minutes} min</span>
+        <small>Trip ${l.trip}. Route ${l.path.join(" > ")}. Limit ${l.limit} min. Arrives ${l.slackDays} days before expiry.</small>`;
+      b.addEventListener("mouseenter", () => highlight(i)); b.addEventListener("focus", () => highlight(i));
+      b.addEventListener("mouseleave", () => highlight(selected)); b.addEventListener("blur", () => highlight(selected));
+      b.addEventListener("click", () => { selected = selected === i ? null : i; highlight(selected); });
+      lots.appendChild(b);
+    });
+  });
+}
+if (d && d.unrescued.length) {
+  const w = document.createElement("div");
+  w.innerHTML = `<h2>Not rescued</h2>` + d.unrescued.map(u =>
+    `<div class="warn"><b>${u.qty} ${u.drug}</b> at ${byId[u.clinic].name}: ${u.reason}</div>`).join("");
+  lots.appendChild(w);
+}
+
+function highlight(i) {
+  Object.values(roadEls).forEach(r => r.classList.remove("on"));
+  routeEls.forEach((p, k) => {
+    const on = i === k || (showAll && i === null);
+    p.classList.toggle("on", on);
+    p.classList.toggle("dim", i !== null && i !== k && !showAll);
+  });
+  if (i !== null) {
+    const path = DATA.lots[i].path;
+    for (let k = 0; k < path.length - 1; k++) {
+      const road = roadEls[[path[k], path[k + 1]].sort((x, y) => x - y).join("-")];
+      if (road) road.classList.add("on");
+    }
+  }
+  document.querySelectorAll("button.lot").forEach(b => b.classList.toggle("sel", +b.dataset.i === selected));
+}
+document.getElementById("all").addEventListener("click", e => {
+  showAll = !showAll; e.target.setAttribute("aria-pressed", showAll); highlight(selected);
+});
+document.getElementById("clear").addEventListener("click", () => { selected = null; highlight(null); });
+highlight(null);
+</script>
+</body>
+</html>

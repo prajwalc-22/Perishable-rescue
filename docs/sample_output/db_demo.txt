@@ -1,0 +1,100 @@
+
+─────────────────────────────────────────────────────── 1. Schema objects ────────────────────────────────────────────────────────
+Tables                        
+                              
+  table_name         columns  
+ ──────────────────────────── 
+  batches            8        
+  clinics            5        
+  drugs              8        
+  road_edges         4        
+  sim_clock          2        
+  stock_policies     4        
+  transfer_logs      12       
+  urgent_transfers   6        
+                              
+CHECK constraints                                                                                                                 
+                                                                                                                                  
+  table              conname                                  definition                                                          
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  sim_clock          sim_clock_id_check                       CHECK (id)                                                          
+  clinics            clinics_kind_check                       CHECK ((kind = ANY (ARRAY['hospital'::text, 'phc'::text,            
+                                                              'pharmacy'::text])))                                                
+  drugs              drugs_criticality_check                  CHECK (((criticality >= 1) AND (criticality <= 10)))                
+  drugs              drugs_max_transit_minutes_check          CHECK ((max_transit_minutes > 0))                                   
+  drugs              drugs_shelf_life_days_check              CHECK ((shelf_life_days > 0))                                       
+  drugs              drugs_unit_volume_check                  CHECK ((unit_volume > 0))                                           
+  batches            batches_check                            CHECK ((expires_at > manufactured_at))                              
+  batches            batches_quantity_check                   CHECK ((quantity >= 0))                                             
+  stock_policies     stock_policies_daily_consumption_check   CHECK ((daily_consumption >= (0)::numeric))                         
+  stock_policies     stock_policies_min_level_check           CHECK ((min_level >= 0))                                            
+  road_edges         road_edges_check                         CHECK ((from_clinic <> to_clinic))                                  
+  road_edges         road_edges_transit_minutes_check         CHECK ((transit_minutes > 0))                                       
+  urgent_transfers   urgent_transfers_priority_check          CHECK (((priority >= 1) AND (priority <= 3)))                       
+  urgent_transfers   urgent_transfers_status_check            CHECK ((status = ANY (ARRAY['pending'::text, 'resolved'::text,      
+                                                              'expired'::text])))                                                 
+  transfer_logs      transfer_logs_action_check               CHECK ((action = ANY (ARRAY['flagged'::text, 'dispatched'::text,    
+                                                              'rejected'::text, 'wasted'::text])))                                
+  transfer_logs      transfer_logs_quantity_check             CHECK ((quantity >= 0))                                             
+                                                                                                                                  
+Triggers                                                                                                                          
+                                                                                                                                  
+  table     trigger                   definition                                                                                  
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  batches   trg_flag_expiring_batch   CREATE TRIGGER trg_flag_expiring_batch AFTER INSERT OR UPDATE OF quantity, expires_at ON    
+                                      public.batches FOR EACH ROW EXECUTE FUNCTION flag_expiring_batch()                          
+                                                                                                                                  
+
+───────────────────────── 2. Active rule: the trigger reacts to row changes (all rolled back afterwards) ─────────────────────────
+INSERT a batch expiring in 5 days        -> pending, priority 3, 5.00 days left
+UPDATE expiry to 30 days                 -> not in queue
+UPDATE expiry to 2 days                  -> pending, priority 2, 2.00 days left
+UPDATE quantity to 0 (fully used)        -> resolved, priority 2, 2.00 days left
+Audit trail written by the trigger                                   
+                                                                     
+  action    quantity   detail                                        
+ ─────────────────────────────────────────────────────────────────── 
+  flagged   20         entered 7-day expiry window (5.00 days left)  
+  flagged   20         entered 7-day expiry window (2.00 days left)  
+                                                                     
+
+─────────────────────────────────────────── 3. Integrity: negative stock is impossible ───────────────────────────────────────────
+Rejected by the database: new row for relation "batches" violates check constraint "batches_quantity_check"
+
+────────────────────────────── 4. Concurrency: two dispatchers claim the same 60-unit batch at once ──────────────────────────────
+Move 40 units to clinic #5: rolled back (only 20 units left (another dispatcher got there first))
+Move 40 units to clinic #6: committed
+Units left in the source batch: 20 (never negative, nothing double-allocated)
+
+────────────────────────────────────────── 5. Window queries and the materialized view ───────────────────────────────────────────
+SUM() OVER (PARTITION BY clinic ORDER BY expires_at): units expiring at Central City       
+Hospital                                                                                   
+                                                                                           
+  clinic_name             drug_code   quantity   expires      running_total   expiry_rank  
+ ───────────────────────────────────────────────────────────────────────────────────────── 
+  Central City Hospital   EM-ADR      30         2026-03-04   30              1            
+  Central City Hospital   INS-R       70         2026-03-05   100             2            
+                                                                                           
+                   Clinic waste ranking (materialized view + RANK() window)                    
+                                                                                               
+  #   Clinic                  Type       At risk 7d   Wasted   Sent out   Received   Rescue %  
+ ───────────────────────────────────────────────────────────────────────────────────────────── 
+  1   Riverside PHC           phc                 0       25          0          0        0.0  
+  2   CareFirst Pharmacy      pharmacy           45        0          0          0          -  
+  2   Central City Hospital   hospital           67        0          0          0          -  
+  2   Eastside PHC            phc                 0        0          0          0          -  
+  2   Greenfield Pharmacy     pharmacy           38        0          0          0          -  
+  2   HealthPlus Pharmacy     pharmacy           12        0          0          0          -  
+  2   Hillcrest PHC           phc                27        0          0          0          -  
+  2   Lakeview PHC            phc                10        0          0         40          -  
+                                                                                               
+
+───────────────────────────────────────────────────────── 6. Query plan ──────────────────────────────────────────────────────────
+  Bitmap Heap Scan on batches (actual rows=13 loops=1)
+    Recheck Cond: ((expires_at <= (app_now() + '7 days'::interval)) AND (quantity > 0))
+    Heap Blocks: exact=1
+    ->  Bitmap Index Scan on batches_expiry_idx (actual rows=16 loops=1)
+          Index Cond: (expires_at <= (app_now() + '7 days'::interval))
+Sequential scans are disabled for this demo only; with 141 rows the planner normally prefers one.
+
+Demo data reset.
